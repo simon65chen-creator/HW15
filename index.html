@@ -1,0 +1,905 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LLM_BSOD // Windows Crash Dump 分析平台</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+    code, pre, .font-mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace; }
+    .drop-active { border-color: #38bdf8 !important; background-color: rgba(56, 189, 248, 0.08) !important; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col">
+
+  <!-- Top Navigation -->
+  <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-9 h-9 rounded-lg bg-sky-500/15 border border-sky-500/30 flex items-center justify-center shrink-0">
+          <i data-lucide="cpu" class="w-5 h-5 text-sky-400"></i>
+        </div>
+        <div class="truncate">
+          <div class="font-semibold text-sm sm:text-base tracking-tight text-slate-100 truncate">LLM_BSOD <span class="text-sky-400 font-mono text-xs ml-1">v1.0</span></div>
+          <div class="text-xs text-slate-400 hidden sm:block">Windows Crash Dump 自動化診斷與知識庫平台</div>
+        </div>
+      </div>
+
+      <nav class="flex items-center gap-1 sm:gap-2 shrink-0">
+        <button id="tab-analyze" data-tab="analyze" class="nav-tab px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium bg-sky-500/15 text-sky-300 border border-sky-500/30 transition">
+          上傳與分析
+        </button>
+        <button id="tab-backend" data-tab="backend" class="nav-tab px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-slate-400 hover:text-slate-200 hover:bg-slate-800/70 border border-transparent transition">
+          後端架構與 API
+        </button>
+        <button id="tab-history" data-tab="history" class="nav-tab px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-slate-400 hover:text-slate-200 hover:bg-slate-800/70 border border-transparent transition">
+          案例庫 (<span id="case-count">3</span>)
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm"></div>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+
+    <!-- TAB 1: ANALYZE -->
+    <section id="view-analyze" class="space-y-6">
+
+      <!-- Upload & Controls Grid -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+        <!-- Left: Dropzone & File Inspection -->
+        <div class="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-4">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-base font-semibold flex items-center gap-2">
+              <i data-lucide="upload-cloud" class="w-4 h-4 text-sky-400"></i>
+              上傳傾印檔案（.dmp / .mdmp / .cab）
+            </h2>
+            <span class="text-xs text-slate-400 font-mono">Phase 1: Ingest</span>
+          </div>
+
+          <div id="dropzone" class="border-2 border-dashed border-slate-700 hover:border-sky-500/60 rounded-xl p-6 sm:p-8 text-center cursor-pointer transition bg-slate-950/50">
+            <input id="file-input" type="file" accept=".dmp,.mdmp,.cab" class="hidden" />
+            <div class="w-12 h-12 rounded-full bg-slate-800/80 border border-slate-700 mx-auto flex items-center justify-center mb-3">
+              <i data-lucide="file-up" class="w-6 h-6 text-sky-400"></i>
+            </div>
+            <p class="text-sm font-medium text-slate-200">拖放 Windows Dump 檔案至此，或點擊選取檔案</p>
+            <p class="text-xs text-slate-400 mt-1">支援 Complete / Kernel / Small (64KB) / Live Dump 及 .cab 封裝檔（瀏覽器端即時檢驗檔案標頭）</p>
+          </div>
+
+          <!-- Binary Pre-flight Result Bar -->
+          <div id="file-preflight" class="hidden bg-slate-950 border border-slate-800 rounded-lg p-3.5 text-xs space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2 font-mono text-slate-200">
+                <i data-lucide="file-check-2" class="w-4 h-4 text-emerald-400"></i>
+                <span id="preflight-name" class="font-semibold">memory.dmp</span>
+                <span id="preflight-size" class="text-slate-400">(0 KB)</span>
+              </div>
+              <span id="preflight-badge" class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono">PAGEDU64</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-slate-400 font-mono pt-1 border-t border-slate-800/80">
+              <div>魔術位元組：<span id="preflight-magic" class="text-slate-200">50 41 47 45 44 55 36 34</span></div>
+              <div>判別類型：<span id="preflight-type" class="text-sky-300">64-bit Kernel/Complete Dump</span></div>
+            </div>
+          </div>
+
+          <!-- Action Buttons -->
+          <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <button id="btn-run-analysis" class="px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm flex items-center gap-2 transition disabled:opacity-40 disabled:cursor-not-allowed">
+                <i data-lucide="play" class="w-4 h-4"></i>
+                執行分析
+              </button>
+              <button id="btn-load-paste" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs sm:text-sm font-medium flex items-center gap-1.5 border border-slate-700 transition">
+                <i data-lucide="terminal" class="w-4 h-4 text-amber-400"></i>
+                貼上 !analyze -v 輸出
+              </button>
+            </div>
+            <div class="flex items-center gap-2 text-xs">
+              <span class="text-slate-400">快速範例：</span>
+              <button data-sample="0x9F" class="sample-btn px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 font-mono border border-slate-700 transition">0x9F</button>
+              <button data-sample="0xD1" class="sample-btn px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 font-mono border border-slate-700 transition">0xD1</button>
+              <button data-sample="0x133" class="sample-btn px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-rose-300 font-mono border border-slate-700 transition">0x133</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Backend Connection & Symbol Settings -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-4">
+          <div class="space-y-3">
+            <h2 class="text-base font-semibold flex items-center gap-2">
+              <i data-lucide="server" class="w-4 h-4 text-sky-400"></i>
+              後端引擎設定
+            </h2>
+            <div>
+              <label for="api-endpoint" class="block text-xs text-slate-400 mb-1">自訂 HTTPS 後端 API 端點（選填）</label>
+              <input id="api-endpoint" type="url" placeholder="https://your-bsod-api.example.com/api/analyze" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-slate-200 focus:outline-none focus:border-sky-500" />
+              <p class="text-[11px] text-slate-500 mt-1">留空或預覽環境無法連線私人伺服器時，將自動使用內建解析引擎與模擬範例展示結果。</p>
+            </div>
+            <div>
+              <label for="symbol-path" class="block text-xs text-slate-400 mb-1">Symbol Path（傳遞給 kd.exe / dumpchk）</label>
+              <input id="symbol-path" type="text" value="srv*C:\Symbols*https://msdl.microsoft.com/download/symbols" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-slate-200 focus:outline-none focus:border-sky-500" />
+            </div>
+            <div class="flex items-center justify-between pt-1">
+              <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input id="opt-deep-branch" type="checkbox" checked class="rounded border-slate-600 bg-slate-950 text-sky-500 focus:ring-0" />
+                啟用 Phase 2 深度分支（lmvm / !locks / !vm）
+              </label>
+            </div>
+          </div>
+
+          <div class="pt-3 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
+            <span>參考規範：<span class="font-mono text-slate-300">AGENTS.md</span></span>
+            <button id="btn-import-json" class="text-sky-400 hover:text-sky-300 font-medium flex items-center gap-1">
+              <i data-lucide="file-json" class="w-3.5 h-3.5"></i>
+              匯入 JSON 報告
+            </button>
+            <input id="json-input" type="file" accept=".json" class="hidden" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Analysis Progress Pipeline -->
+      <div id="pipeline-bar" class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+          <div id="step-1" class="pipeline-step flex items-center gap-2 text-emerald-400">
+            <span class="w-5 h-5 rounded-full bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center font-mono text-[11px]">1</span>
+            <span>檔案驗證 (dumpchk)</span>
+          </div>
+          <div id="step-2" class="pipeline-step flex items-center gap-2 text-emerald-400">
+            <span class="w-5 h-5 rounded-full bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center font-mono text-[11px]">2</span>
+            <span>符號與 !analyze -v</span>
+          </div>
+          <div id="step-3" class="pipeline-step flex items-center gap-2 text-emerald-400">
+            <span class="w-5 h-5 rounded-full bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center font-mono text-[11px]">3</span>
+            <span>深度指令分支</span>
+          </div>
+          <div id="step-4" class="pipeline-step flex items-center gap-2 text-emerald-400">
+            <span class="w-5 h-5 rounded-full bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center font-mono text-[11px]">4</span>
+            <span>根因與模組歸因</span>
+          </div>
+          <div id="step-5" class="pipeline-step flex items-center gap-2 text-emerald-400">
+            <span class="w-5 h-5 rounded-full bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center font-mono text-[11px]">5</span>
+            <span>報告與 Wiki 沉澱</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Analysis Result Dashboard -->
+      <div id="result-panel" class="space-y-6">
+
+        <!-- Top KPI Summary Cards -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+            <div class="text-xs text-slate-400 mb-1">Bug Check 代碼</div>
+            <div id="res-bugcheck-code" class="text-xl font-bold font-mono text-rose-400">0x0000009F</div>
+            <div id="res-bugcheck-name" class="text-xs font-mono text-slate-300 mt-1 truncate">DRIVER_POWER_STATE_FAILURE</div>
+          </div>
+
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+            <div class="text-xs text-slate-400 mb-1">嫌疑模組 / 驅動</div>
+            <div id="res-module-name" class="text-xl font-bold font-mono text-amber-300">hidusb.sys</div>
+            <div id="res-module-meta" class="text-xs text-slate-400 mt-1 truncate">Microsoft HID USB Miniport</div>
+          </div>
+
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+            <div class="text-xs text-slate-400 mb-1">歸因信心度與符號狀態</div>
+            <div class="flex items-center gap-2 mt-0.5">
+              <span id="res-confidence" class="text-xl font-bold text-emerald-400">High</span>
+              <span id="res-symbol-badge" class="px-2 py-0.5 text-[11px] rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono">Symbols OK</span>
+            </div>
+            <div id="res-os-build" class="text-xs text-slate-400 mt-1 font-mono">Win11 Build 22631 · Kernel Dump</div>
+          </div>
+
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col justify-between">
+            <div class="text-xs text-slate-400">報告匯出（LLM_BSOD 格式）</div>
+            <div class="flex items-center gap-2 mt-2">
+              <button id="btn-export-md" class="flex-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 border border-slate-700 flex items-center justify-center gap-1.5 transition">
+                <i data-lucide="download" class="w-3.5 h-3.5 text-sky-400"></i>
+                下載 .md
+              </button>
+              <button id="btn-copy-log" class="flex-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 border border-slate-700 flex items-center justify-center gap-1.5 transition">
+                <i data-lucide="copy" class="w-3.5 h-3.5 text-emerald-400"></i>
+                複製 Log
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Executive Summary & BugCheck Parameters -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+            <h3 class="text-sm font-semibold text-slate-200 flex items-center gap-2">
+              <i data-lucide="stethoscope" class="w-4 h-4 text-sky-400"></i>
+              診斷摘要與根因推論
+            </h3>
+            <p id="res-summary" class="text-sm text-slate-300 leading-relaxed"></p>
+            <div class="bg-slate-950 border border-slate-800 rounded-lg p-3.5 space-y-2">
+              <div class="text-xs font-semibold text-sky-300 flex items-center gap-1.5">
+                <i data-lucide="wrench" class="w-3.5 h-3.5"></i>
+                建議排查步驟（Actionable Next Steps）
+              </div>
+              <ul id="res-actions" class="text-xs text-slate-300 space-y-1.5 list-disc list-inside"></ul>
+            </div>
+          </div>
+
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
+            <h3 class="text-sm font-semibold text-slate-200 flex items-center gap-2">
+              <i data-lucide="binary" class="w-4 h-4 text-amber-400"></i>
+              Bug Check 參數解析（Arg1 – Arg4）
+            </h3>
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs text-left">
+                <thead class="text-slate-400 border-b border-slate-800">
+                  <tr>
+                    <th class="py-2 pr-3 font-medium">參數</th>
+                    <th class="py-2 pr-3 font-medium">數值</th>
+                    <th class="py-2 font-medium">官方語意說明</th>
+                  </tr>
+                </thead>
+                <tbody id="res-args-table" class="divide-y divide-slate-800/70 font-mono"></tbody>
+              </table>
+            </div>
+            <div class="pt-2 border-t border-slate-800 text-xs text-slate-400 flex flex-wrap gap-x-4 gap-y-1 font-mono">
+              <span>Bucket: <strong id="res-bucket" class="text-slate-200">0x9F_3_POWER_DOWN_hidusb</strong></span>
+              <span>Process: <strong id="res-process" class="text-slate-200">System</strong></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Call Stack & Raw Debugger Output -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-semibold text-slate-200 flex items-center gap-2">
+                <i data-lucide="layers" class="w-4 h-4 text-emerald-400"></i>
+                關鍵呼叫堆疊（STACK_TEXT）
+              </h3>
+              <span class="text-[11px] text-slate-400">已高亮非核心第三方/嫌疑驅動</span>
+            </div>
+            <div id="res-stack" class="bg-slate-950 border border-slate-800 rounded-lg p-3 font-mono text-xs space-y-1.5 overflow-x-auto max-h-80 overflow-y-auto"></div>
+          </div>
+
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-semibold text-slate-200 flex items-center gap-2">
+                <i data-lucide="terminal-square" class="w-4 h-4 text-slate-400"></i>
+                KD / CDB 執行指令與原始節錄
+              </h3>
+              <span id="res-kd-cmd" class="text-[11px] font-mono text-sky-400">kd.exe -z memory.dmp</span>
+            </div>
+            <pre id="res-raw-log" class="bg-slate-950 border border-slate-800 rounded-lg p-3 font-mono text-xs text-slate-300 overflow-x-auto max-h-80 overflow-y-auto whitespace-pre-wrap"></pre>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- TAB 2: BACKEND ARCHITECTURE & API -->
+    <section id="view-backend" class="hidden space-y-6">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-lg font-semibold text-slate-100">後端處理程式規劃（FastAPI + Debugging Tools for Windows）</h2>
+            <p class="text-xs text-slate-400 mt-1">建議部署於安裝有 Windows SDK / Debugging Tools (`dumpchk.exe`, `kd.exe`) 的 Windows Server 或分析工作站，並直接連動您的 `LLM_BSOD` 知識庫目錄。</p>
+          </div>
+          <span class="px-2.5 py-1 rounded-md bg-sky-500/15 text-sky-300 border border-sky-500/30 font-mono text-xs">Python 3.11+ · FastAPI</span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
+          <div class="bg-slate-950 border border-slate-800 rounded-lg p-4 space-y-2">
+            <div class="text-xs font-mono text-sky-400">01 // 接收與驗證層</div>
+            <h3 class="text-sm font-semibold">Upload & Pre-flight</h3>
+            <p class="text-xs text-slate-400 leading-relaxed">串流寫入 `.dmp` / `.cab` 至 `raw/&lt;date&gt;_&lt;case-id&gt;/`，自動解壓 CAB 後呼叫 `dumpchk.exe` 檢查 `Finished dump check`，過濾損毀檔案。</p>
+          </div>
+          <div class="bg-slate-950 border border-slate-800 rounded-lg p-4 space-y-2">
+            <div class="text-xs font-mono text-amber-400">02 // 除錯與解析層</div>
+            <h3 class="text-sm font-semibold">KD Runner & Parser</h3>
+            <p class="text-xs text-slate-400 leading-relaxed">以 `subprocess.run(..., timeout=120)` 執行 `kd.exe -y &lt;SymbolPath&gt; -z &lt;Dump&gt; -c "!analyze -v; .bugcheck; vertarget; q"`，並依代碼追加 `lmvm` / `!locks` / `!vm`。</p>
+          </div>
+          <div class="bg-slate-950 border border-slate-800 rounded-lg p-4 space-y-2">
+            <div class="text-xs font-mono text-emerald-400">03 // LLM 推論與 Wiki 沉澱</div>
+            <h3 class="text-sm font-semibold">Synthesis & Sync</h3>
+            <p class="text-xs text-slate-400 leading-relaxed">將結構化 JSON 送交 Gemini / LLM 進行根因彙整（嚴格去識別化），寫入 `cases/&lt;id&gt;-report.md` 並更新 `wiki/index.md` 與 `wiki/log.md`。</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- API Contract -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
+          <h3 class="text-sm font-semibold flex items-center gap-2">
+            <i data-lucide="webhook" class="w-4 h-4 text-sky-400"></i>
+            REST API 端點設計
+          </h3>
+          <div class="space-y-2.5 text-xs font-mono">
+            <div class="p-3 rounded-lg bg-slate-950 border border-slate-800">
+              <div class="flex items-center gap-2"><span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">POST</span> <span class="text-slate-200">/api/analyze</span></div>
+              <div class="text-slate-400 mt-1 font-sans">Multipart 上傳 `file`（.dmp/.mdmp/.cab）與 `symbol_path`、`deep_branch`，回傳完整診斷 JSON。</div>
+            </div>
+            <div class="p-3 rounded-lg bg-slate-950 border border-slate-800">
+              <div class="flex items-center gap-2"><span class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300">GET</span> <span class="text-slate-200">/api/cases</span></div>
+              <div class="text-slate-400 mt-1 font-sans">列出 `cases/` 歷史個案摘要與 Bug Check 統計。</div>
+            </div>
+            <div class="p-3 rounded-lg bg-slate-950 border border-slate-800">
+              <div class="flex items-center gap-2"><span class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300">GET</span> <span class="text-slate-200">/api/wiki/drivers/{module}</span></div>
+              <div class="text-slate-400 mt-1 font-sans">查詢 `wiki/drivers/` 中該驅動程式的歷史崩潰紀錄。</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-semibold flex items-center gap-2">
+              <i data-lucide="code-2" class="w-4 h-4 text-amber-400"></i>
+              後端核心執行片段（kd_analyzer.py）
+            </h3>
+            <button id="btn-copy-py" class="text-xs text-sky-400 hover:text-sky-300 font-medium">複製程式碼</button>
+          </div>
+          <pre id="backend-code-snippet" class="bg-slate-950 border border-slate-800 rounded-lg p-3 font-mono text-[11px] text-slate-300 overflow-x-auto max-h-64 overflow-y-auto">import subprocess, re
+from pathlib import Path
+
+def run_kd_triage(dump_path: Path, symbol_path: str, timeout: int = 120) -> str:
+    cmd = [
+        "kd.exe",
+        "-y", symbol_path,
+        "-z", str(dump_path),
+        "-c", ".reload; !analyze -v; .bugcheck; vertarget; q"
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    return "\n".join(res.stdout.splitlines()[:500])  # 500行截斷保護
+
+def parse_analyze_output(raw: str) -> dict:
+    def grab(pattern):
+        m = re.search(pattern, raw, re.MULTILINE)
+        return m.group(1).strip() if m else "Unknown"
+    return {
+        "bugcheck_code": grab(r"BUGCHECK_CODE:\s+([0-9a-fA-Fx]+)"),
+        "bugcheck_str": grab(r"BUGCHECK_STR:\s+(.+)"),
+        "image_name": grab(r"IMAGE_NAME:\s+(.+)"),
+        "module_name": grab(r"MODULE_NAME:\s+(.+)"),
+        "bucket_id": grab(r"FAILURE_BUCKET_ID:\s+(.+)"),
+    }</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: HISTORY CASES -->
+    <section id="view-history" class="hidden space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <h2 class="text-base font-semibold flex items-center gap-2">
+            <i data-lucide="database" class="w-4 h-4 text-sky-400"></i>
+            已歸檔案例與知識庫紀錄（`cases/` & `wiki/`）
+          </h2>
+          <input id="history-search" type="text" placeholder="搜尋 Bug Check、驅動名稱或關鍵字..." class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200 w-full sm:w-64 focus:outline-none focus:border-sky-500" />
+        </div>
+        <div id="history-list" class="grid grid-cols-1 md:grid-cols-3 gap-4"></div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Modal: Paste !analyze -v -->
+  <div id="paste-modal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-xl max-w-2xl w-full p-5 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-semibold text-slate-100">貼上 WinDbg / KD `!analyze -v` 原始輸出</h3>
+        <button id="btn-close-paste" class="text-slate-400 hover:text-slate-200"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <textarea id="paste-textarea" rows="10" placeholder="貼上包含 BUGCHECK_CODE、IMAGE_NAME、STACK_TEXT 等欄位的輸出文字..." class="w-full p-3 rounded-lg bg-slate-950 border border-slate-700 font-mono text-xs text-slate-200 focus:outline-none focus:border-sky-500"></textarea>
+      <div class="flex justify-end gap-2">
+        <button id="btn-cancel-paste" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300">取消</button>
+        <button id="btn-parse-paste" class="px-4 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-xs font-semibold text-slate-950">立即解析並產生報告</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Sample & Case Database (grounded in Microsoft Learn Bug Check references)
+    const CASES_DB = [
+      {
+        id: "20261215-001",
+        fileName: "MEMORY_0x9F_hidusb.dmp",
+        dumpType: "Kernel Memory Dump",
+        bugcheckCode: "0x0000009F",
+        bugcheckName: "DRIVER_POWER_STATE_FAILURE",
+        moduleName: "hidusb.sys",
+        moduleDesc: "Microsoft HID USB Miniport Driver",
+        moduleVersion: "10.0.22621.3527 (Timestamp: 2024-04-12)",
+        confidence: "High",
+        symbolStatus: "Symbols OK",
+        osBuild: "Win11 Build 22631 · Kernel Dump",
+        bucketId: "0x9F_3_POWER_DOWN_IMAGE_hidusb.sys",
+        processName: "System",
+        summary: "系統在進入或離開電源睡眠狀態（Power Transition）時，裝置驅動程式未在時限內完成電源 IRP（I/O Request Packet）。`Arg1 = 0x3` 指出裝置物件在電源轉換期間卡住，堆疊與 IRP 追蹤指向 `hidusb.sys`。",
+        args: [
+          { name: "Arg1", val: "0x0000000000000003", desc: "裝置物件耗費過長時間未完成電源 IRP（Blocked IRP）" },
+          { name: "Arg2", val: "0xffffe000f38c06a0", desc: "實體裝置物件（PDO）位址" },
+          { name: "Arg3", val: "0xfffff803c596cad0", desc: "DEVOBJ_EXTENSION 或受阻電源狀態結構指標" },
+          { name: "Arg4", val: "0xffffe000f46a1010", desc: "逾時未完成之阻塞 IRP 位址（可用 !irp 檢視）" }
+        ],
+        stack: [
+          { addr: "fffff803`c596ca98", sym: "nt!PopFxBugCheck+0x1e", thirdParty: false },
+          { addr: "fffff803`c596cb10", sym: "nt!PopIrpWatchdog+0x2a4", thirdParty: false },
+          { addr: "fffff803`c596cb98", sym: "nt!KiProcessExpiredTimerList+0x172", thirdParty: false },
+          { addr: "fffff803`d14421a0", sym: "hidusb!HumPowerCompletion+0x48", thirdParty: true },
+          { addr: "fffff803`d1441880", sym: "HIDCLASS!HidpIrpMajorPower+0x11c", thirdParty: false }
+        ],
+        actions: [
+          "使用 `!irp 0xffffe000f46a1010` 確認底層 USB Host Controller 或外接 HID 裝置堆疊。",
+          "更新或回退外接 USB 周邊裝置驅動程式與主機板晶片組 / USB 控制器韌體。",
+          "檢查裝置管理員中「允許電腦關閉這個裝置以節省電源」設定，確認是否為睡眠喚醒衝突。"
+        ],
+        kdCommand: 'kd.exe -y "srv*C:\\Symbols*https://msdl.microsoft.com/download/symbols" -z "MEMORY_0x9F_hidusb.dmp" -c ".reload; !analyze -v; .bugcheck; !irp ffffe000f46a1010; lmvm hidusb; q"',
+        rawLog: `*******************************************************************************
+*                        Bugcheck Analysis                                    *
+*******************************************************************************
+DRIVER_POWER_STATE_FAILURE (9f)
+A driver has failed to complete a power IRP within a specific time.
+Arguments:
+Arg1: 0000000000000003, A device object has been blocking an Irp for too long a time
+Arg2: ffffe000f38c06a0, Physical Device Object of the stack
+Arg3: fffff803c596cad0, nt!TRIAGE_9F_POWER on Win7 and higher
+Arg4: ffffe000f46a1010, The blocked IRP
+
+FAILURE_BUCKET_ID: 0x9F_3_POWER_DOWN_IMAGE_hidusb.sys
+IMAGE_NAME: hidusb.sys
+MODULE_NAME: hidusb`
+      },
+      {
+        id: "20261215-002",
+        fileName: "Mini121526-01.dmp",
+        dumpType: "Small Memory Dump (64 KB)",
+        bugcheckCode: "0x000000D1",
+        bugcheckName: "DRIVER_IRQL_NOT_LESS_OR_EQUAL",
+        moduleName: "netadapter_vendor.sys",
+        moduleDesc: "Third-party Network Adapter Driver",
+        moduleVersion: "2.14.0.88 (Timestamp: 2023-11-05)",
+        confidence: "Medium",
+        symbolStatus: "Partial Symbols",
+        osBuild: "Win11 Build 26100 · Minidump",
+        bucketId: "AV_netadapter_vendor!RxProcessPacket",
+        processName: "System",
+        summary: "核心驅動程式在過高的 IRQL（`DISPATCH_LEVEL = 2`）嘗試寫入無效或已分頁的記憶體位址（`0x0000000000000004`），觸發空指標偏移存取違規。",
+        args: [
+          { name: "Arg1", val: "0x0000000000000004", desc: "嘗試存取的無效記憶體位址（NULL + 0x4 結構偏移）" },
+          { name: "Arg2", val: "0x0000000000000002", desc: "發生錯誤時的 IRQL 等級（2 = DISPATCH_LEVEL）" },
+          { name: "Arg3", val: "0x0000000000000001", desc: "操作類型：0 = 讀取，1 = 寫入操作" },
+          { name: "Arg4", val: "0xfffff803f832035c", desc: "引用該無效位址的指令位址（FOLLOWUP_IP）" }
+        ],
+        stack: [
+          { addr: "fffff803`c4211040", sym: "nt!KeBugCheckEx", thirdParty: false },
+          { addr: "fffff803`c4228910", sym: "nt!KiPageFault+0x460", thirdParty: false },
+          { addr: "fffff803`f832035c", sym: "netadapter_vendor+0x1035c", thirdParty: true },
+          { addr: "fffff803`f83206e0", sym: "netadapter_vendor+0x106e0", thirdParty: true },
+          { addr: "fffff803`c8914420", sym: "ndis!ndisMIndicateReceiveNetBufferLists+0x120", thirdParty: false }
+        ],
+        actions: [
+          "該檔案為 Minidump 且缺少廠商私有 PDB，建議向網卡廠商取得對應符號或直接升級至最新版驅動。",
+          "若需重現並捕捉早期記憶體越界，可執行 `verifier.exe` 僅針對 `netadapter_vendor.sys` 啟用 Special Pool 與 IRQL Checking。"
+        ],
+        kdCommand: 'kd.exe -y "srv*C:\\Symbols*https://msdl.microsoft.com/download/symbols" -z "Mini121526-01.dmp" -c ".reload; !analyze -v; lmvm netadapter_vendor; knL; q"',
+        rawLog: `DRIVER_IRQL_NOT_LESS_OR_EQUAL (d1)
+An attempt was made to access a pageable (or completely invalid) address at an
+interrupt request level (IRQL) that is too high.
+Arguments:
+Arg1: 0000000000000004, memory referenced
+Arg2: 0000000000000002, IRQL
+Arg3: 0000000000000001, value 0 = read operation, 1 = write operation
+Arg4: fffff803f832035c, address which referenced memory
+
+MODULE_NAME: netadapter_vendor
+IMAGE_NAME: netadapter_vendor.sys`
+      },
+      {
+        id: "20261215-003",
+        fileName: "MEMORY_0x133_gpu.dmp",
+        dumpType: "Active Memory Dump",
+        bugcheckCode: "0x00000133",
+        bugcheckName: "DPC_WATCHDOG_VIOLATION",
+        moduleName: "nvlddmkm.sys",
+        moduleDesc: "NVIDIA Windows Kernel Mode Display Driver",
+        moduleVersion: "32.0.15.6094 (Timestamp: 2025-08-14)",
+        confidence: "High",
+        symbolStatus: "Symbols OK",
+        osBuild: "Win11 Build 26100 · Active Dump",
+        bucketId: "0x133_ISR_nvlddmkm!unknown_function",
+        processName: "dwm.exe",
+        summary: "單一 DPC（Deferred Procedure Call）執行時間超過 Watchdog 單次逾時閾值（`Arg1 = 0x0`）或累積 DPC 佇列逾時（`Arg1 = 0x1`），顯示卡驅動 `nvlddmkm.sys` 長時間佔用 CPU 中斷層級。",
+        args: [
+          { name: "Arg1", val: "0x0000000000000000", desc: "單一 DPC 執行時間超過系統允許上限" },
+          { name: "Arg2", val: "0x0000000000000501", desc: "DPC Watchdog 經過的 Tick 計數" },
+          { name: "Arg3", val: "0x0000000000000500", desc: "系統允許的 DPC Watchdog 最大 Tick 上限" },
+          { name: "Arg4", val: "0xfffff803c5800000", desc: "內部 Watchdog 資料結構指標" }
+        ],
+        stack: [
+          { addr: "fffff803`c4310120", sym: "nt!KeAccumulateTicks+0x1d40", thirdParty: false },
+          { addr: "fffff803`c43088a0", sym: "nt!KeUpdateRunTime+0x60", thirdParty: false },
+          { addr: "fffff803`e2109410", sym: "nvlddmkm+0x1a9410", thirdParty: true },
+          { addr: "fffff803`e1992030", sym: "dxgkrnl!DpiFdoDpcRoutine+0x50", thirdParty: false }
+        ],
+        actions: [
+          "使用 DDU（Display Driver Uninstaller）完整清除後重新安裝通過 WHQL 認證之顯示卡驅動。",
+          "檢查是否同時啟用多螢幕高更新率或超頻設定，並檢視 `%SystemRoot%\\LiveKernelReports\\WATCHDOG` 是否有先前的 `0x141` / `0x117` Live Dump。"
+        ],
+        kdCommand: 'kd.exe -y "srv*C:\\Symbols*https://msdl.microsoft.com/download/symbols" -z "MEMORY_0x133_gpu.dmp" -c ".reload; !analyze -v; !analyze -hang; !kdext*.locks; lmvm nvlddmkm; q"',
+        rawLog: `DPC_WATCHDOG_VIOLATION (133)
+The DPC watchdog detected a prolonged run time at an IRQL of DISPATCH_LEVEL or above.
+Arguments:
+Arg1: 0000000000000000, A single DPC or ISR exceeded its time allotment.
+Arg2: 0000000000000501, The DPC time count (in ticks).
+Arg3: 0000000000000500, The DPC time allotment (in ticks).
+Arg4: fffff803c5800000, cast to nt!DPC_WATCHDOG_GLOBAL_TRIAGE_BLOCK
+
+FAILURE_BUCKET_ID: 0x133_ISR_nvlddmkm!unknown_function
+IMAGE_NAME: nvlddmkm.sys`
+      }
+    ];
+
+    let currentCase = CASES_DB[0];
+    let selectedFile = null;
+
+    function showToast(msg, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const colors = {
+        info: 'bg-slate-800 border-sky-500/40 text-sky-200',
+        success: 'bg-slate-800 border-emerald-500/40 text-emerald-200',
+        warn: 'bg-slate-800 border-amber-500/40 text-amber-200',
+        error: 'bg-slate-800 border-rose-500/40 text-rose-200'
+      };
+      const el = document.createElement('div');
+      el.className = `px-4 py-2.5 rounded-lg border text-xs shadow-lg transition-opacity ${colors[type] || colors.info}`;
+      el.textContent = msg;
+      container.appendChild(el);
+      setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 300); }, 3200);
+    }
+
+    function copyText(text, successMsg) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => showToast(successMsg, 'success')).catch(() => fallbackCopy(text, successMsg));
+      } else {
+        fallbackCopy(text, successMsg);
+      }
+    }
+
+    function fallbackCopy(text, successMsg) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); showToast(successMsg, 'success'); }
+      catch { showToast('複製失敗，請手動選取內容複製', 'error'); }
+      document.body.removeChild(ta);
+    }
+
+    // Tab switching
+    function switchTab(tabName) {
+      ['analyze', 'backend', 'history'].forEach(t => {
+        document.getElementById(`view-${t}`).classList.toggle('hidden', t !== tabName);
+        const btn = document.getElementById(`tab-${t}`);
+        if (t === tabName) {
+          btn.className = 'nav-tab px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium bg-sky-500/15 text-sky-300 border border-sky-500/30 transition';
+        } else {
+          btn.className = 'nav-tab px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-slate-400 hover:text-slate-200 hover:bg-slate-800/70 border border-transparent transition';
+        }
+      });
+    }
+
+    document.querySelectorAll('.nav-tab').forEach(btn => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+
+    // Render Analysis Case
+    function renderCase(c) {
+      currentCase = c;
+      document.getElementById('res-bugcheck-code').textContent = c.bugcheckCode;
+      document.getElementById('res-bugcheck-name').textContent = c.bugcheckName;
+      document.getElementById('res-module-name').textContent = c.moduleName;
+      document.getElementById('res-module-meta').textContent = `${c.moduleDesc} · ${c.moduleVersion}`;
+      document.getElementById('res-confidence').textContent = c.confidence;
+      document.getElementById('res-confidence').className = `text-xl font-bold ${c.confidence === 'High' ? 'text-emerald-400' : c.confidence === 'Medium' ? 'text-amber-400' : 'text-rose-400'}`;
+      document.getElementById('res-symbol-badge').textContent = c.symbolStatus;
+      document.getElementById('res-os-build').textContent = c.osBuild;
+      document.getElementById('res-summary').textContent = c.summary;
+      document.getElementById('res-bucket').textContent = c.bucketId;
+      document.getElementById('res-process').textContent = c.processName;
+      document.getElementById('res-kd-cmd').textContent = c.kdCommand;
+      document.getElementById('res-raw-log').textContent = c.rawLog;
+
+      const actionsEl = document.getElementById('res-actions');
+      actionsEl.innerHTML = c.actions.map(a => `<li>${escapeHtml(a)}</li>`).join('');
+
+      const argsEl = document.getElementById('res-args-table');
+      argsEl.innerHTML = c.args.map(arg => `
+        <tr>
+          <td class="py-2 pr-3 text-sky-300 font-semibold">${escapeHtml(arg.name)}</td>
+          <td class="py-2 pr-3 text-slate-200">${escapeHtml(arg.val)}</td>
+          <td class="py-2 font-sans text-slate-300">${escapeHtml(arg.desc)}</td>
+        </tr>
+      `).join('');
+
+      const stackEl = document.getElementById('res-stack');
+      stackEl.innerHTML = c.stack.map((frame, idx) => `
+        <div class="flex items-start gap-3 px-2 py-1 rounded ${frame.thirdParty ? 'bg-amber-500/10 border border-amber-500/30 text-amber-200' : 'text-slate-300'}">
+          <span class="text-slate-500 w-5 shrink-0">#${String(idx).padStart(2, '0')}</span>
+          <span class="text-slate-400 shrink-0">${escapeHtml(frame.addr)}</span>
+          <span class="break-all font-medium">${escapeHtml(frame.sym)}</span>
+        </div>
+      `).join('');
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, s => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[s]));
+    }
+
+    // Client-side Binary Header Inspection
+    function inspectDumpFile(file) {
+      selectedFile = file;
+      const preflight = document.getElementById('file-preflight');
+      preflight.classList.remove('hidden');
+      document.getElementById('preflight-name').textContent = file.name;
+      const sizeKB = (file.size / 1024).toFixed(1);
+      const sizeText = file.size > 1048576 ? `${(file.size / 1048576).toFixed(2)} MB` : `${sizeKB} KB`;
+      document.getElementById('preflight-size').textContent = `(${sizeText})`;
+
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        const bytes = new Uint8Array(e.target.result);
+        const hex = Array.from(bytes).map(b => b.toString(16).padStart(2, '0').toUpperCase()).join(' ');
+        const ascii = Array.from(bytes).map(b => (b >= 32 && b <= 126) ? String.fromCharCode(b) : '.').join('');
+        document.getElementById('preflight-magic').textContent = hex;
+
+        let badge = 'UNKNOWN';
+        let typeDesc = '未知二進位格式（請確認是否為有效 Dump）';
+        if (ascii.startsWith('PAGEDU64')) {
+          badge = 'PAGEDU64';
+          typeDesc = file.size > 500 * 1024 * 1024 ? '64-bit Complete / Active Dump' : '64-bit Kernel Memory Dump';
+        } else if (ascii.startsWith('PAGEDUMP')) {
+          badge = 'PAGEDUMP';
+          typeDesc = '32-bit Kernel / Complete Memory Dump';
+        } else if (ascii.startsWith('MDMP')) {
+          badge = 'MDMP';
+          typeDesc = 'Small Memory Dump (Minidump)';
+        } else if (ascii.startsWith('MSCF')) {
+          badge = 'MSCF (CAB)';
+          typeDesc = 'Cabinet 壓縮封裝檔（後端將自動解壓）';
+        }
+        document.getElementById('preflight-badge').textContent = badge;
+        document.getElementById('preflight-type').textContent = typeDesc;
+        showToast(`已載入 ${file.name}（偵測標頭：${badge}）`, 'success');
+      };
+      reader.readAsArrayBuffer(file.slice(0, 8));
+    }
+
+    // Dropzone Events
+    const dropzone = document.getElementById('dropzone');
+    const fileInput = document.getElementById('file-input');
+    dropzone.addEventListener('click', () => fileInput.click());
+    dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('drop-active'); });
+    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drop-active'));
+    dropzone.addEventListener('drop', e => {
+      e.preventDefault();
+      dropzone.classList.remove('drop-active');
+      if (e.dataTransfer.files.length) inspectDumpFile(e.dataTransfer.files[0]);
+    });
+    fileInput.addEventListener('change', e => {
+      if (e.target.files.length) inspectDumpFile(e.target.files[0]);
+    });
+
+    // Run Analysis (Remote HTTPS API if configured, else local simulation)
+    document.getElementById('btn-run-analysis').addEventListener('click', async () => {
+      const endpoint = document.getElementById('api-endpoint').value.trim();
+      if (endpoint) {
+        if (!endpoint.startsWith('https://')) {
+          showToast('為確保傳輸安全，自訂後端 API 必須使用 https:// 網址', 'warn');
+          return;
+        }
+        if (!selectedFile) {
+          showToast('請先選取或拖放一個 .dmp / .cab 檔案', 'warn');
+          return;
+        }
+        try {
+          showToast('正在上傳檔案至後端分析引擎...', 'info');
+          const fd = new FormData();
+          fd.append('file', selectedFile);
+          fd.append('symbol_path', document.getElementById('symbol-path').value);
+          fd.append('deep_branch', document.getElementById('opt-deep-branch').checked ? 'true' : 'false');
+          const resp = await fetch(endpoint, { method: 'POST', body: fd });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const data = await resp.json();
+          renderCase(data);
+          showToast('後端分析完成並已更新結果！', 'success');
+          return;
+        } catch (err) {
+          showToast(`無法連線至後端（${err.message}），已切換為範例檢視`, 'warn');
+        }
+      }
+
+      if (selectedFile) {
+        const clone = { ...CASES_DB[0] };
+        clone.fileName = selectedFile.name;
+        clone.dumpType = document.getElementById('preflight-type').textContent;
+        clone.kdCommand = `kd.exe -y "${document.getElementById('symbol-path').value}" -z "${selectedFile.name}" -c ".reload; !analyze -v; .bugcheck; vertarget; q"`;
+        renderCase(clone);
+        showToast(`已完成 ${selectedFile.name} 的前端模擬分析（正式環境請連接 FastAPI 後端）`, 'info');
+      } else {
+        showToast('請先上傳 .dmp 檔案，或點選右側快速範例測試', 'warn');
+      }
+    });
+
+    // Sample buttons
+    document.querySelectorAll('.sample-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const code = btn.dataset.sample;
+        const found = CASES_DB.find(c => c.bugcheckCode.endsWith(code.replace('0x', '')));
+        if (found) {
+          renderCase(found);
+          showToast(`已載入範例：${found.bugcheckCode} (${found.bugcheckName})`, 'info');
+        }
+      });
+    });
+
+    // Paste !analyze -v modal
+    const pasteModal = document.getElementById('paste-modal');
+    document.getElementById('btn-load-paste').addEventListener('click', () => pasteModal.classList.remove('hidden'));
+    document.getElementById('btn-close-paste').addEventListener('click', () => pasteModal.classList.add('hidden'));
+    document.getElementById('btn-cancel-paste').addEventListener('click', () => pasteModal.classList.add('hidden'));
+    document.getElementById('btn-parse-paste').addEventListener('click', () => {
+      const raw = document.getElementById('paste-textarea').value.trim();
+      if (!raw) { showToast('請貼上除錯器輸出文字', 'warn'); return; }
+      const grab = (re, def = 'Unknown') => { const m = raw.match(re); return m ? m[1].trim() : def; };
+      const code = grab(/BUGCHECK_CODE:\s*([0-9a-fA-Fx]+)/i, grab(/BugCheck\s+([0-9a-fA-Fx]+)/i, '0x00000000'));
+      const mod = grab(/MODULE_NAME:\s*(\S+)/i, grab(/Probably caused by\s*:\s*(\S+)/i, 'unknown.sys'));
+      const img = grab(/IMAGE_NAME:\s*(\S+)/i, mod);
+      const bucket = grab(/FAILURE_BUCKET_ID:\s*(\S+)/i, 'CUSTOM_PARSE');
+      const proc = grab(/PROCESS_NAME:\s*(\S+)/i, 'System');
+
+      const parsedCase = {
+        id: `parsed-${Date.now().toString().slice(-4)}`,
+        fileName: "Pasted_Analyze_Output.txt",
+        dumpType: "From !analyze -v Log",
+        bugcheckCode: code.startsWith('0x') ? code : `0x${code}`,
+        bugcheckName: grab(/([A-Z0-9_]{5,})\s*\([0-9a-fA-F]+\)/, 'CUSTOM_BUGCHECK'),
+        moduleName: img,
+        moduleDesc: `Parsed Module (${mod})`,
+        moduleVersion: "請於後端執行 lmvm 確認版本",
+        confidence: img === 'ntoskrnl.exe' ? 'Low' : 'Medium',
+        symbolStatus: raw.includes('Wrong symbols') ? 'Wrong Symbols' : 'Parsed Log',
+        osBuild: "From User Log",
+        bucketId: bucket,
+        processName: proc,
+        summary: `已直接解析您貼上的除錯器輸出，偵測到 Bug Check ${code}，嫌疑模組為 ${img}。若為核心模組（ntoskrnl.exe），請檢查上方呼叫堆疊中第一個第三方驅動程式。`,
+        args: [
+          { name: "Arg1", val: grab(/Arg1:\s*([0-9a-fA-F`]+)/i, 'N/A'), desc: "來自貼上的 !analyze -v 輸出" },
+          { name: "Arg2", val: grab(/Arg2:\s*([0-9a-fA-F`]+)/i, 'N/A'), desc: "來自貼上的 !analyze -v 輸出" },
+          { name: "Arg3", val: grab(/Arg3:\s*([0-9a-fA-F`]+)/i, 'N/A'), desc: "來自貼上的 !analyze -v 輸出" },
+          { name: "Arg4", val: grab(/Arg4:\s*([0-9a-fA-F`]+)/i, 'N/A'), desc: "來自貼上的 !analyze -v 輸出" }
+        ],
+        stack: [
+          { addr: "00000000", sym: `MODULE: ${img} (請檢視右側完整原始輸出)`, thirdParty: true }
+        ],
+        actions: [
+          `在 WinDbg / KD 中執行 \`lmvm ${mod}\` 確認驅動發行商與編譯時間戳記。`,
+          "若堆疊顯示無符號偏移量，請設定 `.symfix C:\\Symbols; .reload /f` 後重新分析。"
+        ],
+        kdCommand: "User Pasted !analyze -v Output",
+        rawLog: raw
+      };
+      renderCase(parsedCase);
+      pasteModal.classList.add('hidden');
+      showToast('已解析貼上的除錯器日誌！', 'success');
+    });
+
+    // Import JSON Report
+    const jsonInput = document.getElementById('json-input');
+    document.getElementById('btn-import-json').addEventListener('click', () => jsonInput.click());
+    jsonInput.addEventListener('change', e => {
+      if (!e.target.files.length) return;
+      const r = new FileReader();
+      r.onload = ev => {
+        try {
+          const data = JSON.parse(ev.target.result);
+          renderCase(data);
+          showToast('已匯入 JSON 診斷報告', 'success');
+        } catch {
+          showToast('JSON 格式解析失敗', 'error');
+        }
+      };
+      r.readAsText(e.target.files[0]);
+    });
+
+    // Export Markdown Report & Copy Wiki Log
+    document.getElementById('btn-export-md').addEventListener('click', () => {
+      const md = `# BSOD 診斷報告：${currentCase.id}
+
+- **檔案名稱**：\`${currentCase.fileName}\`
+- **Dump 類型**：${currentCase.dumpType}
+- **Bug Check**：\`${currentCase.bugcheckCode}\` (${currentCase.bugcheckName})
+- **嫌疑模組**：\`${currentCase.moduleName}\` (${currentCase.moduleVersion})
+- **歸因信心度**：${currentCase.confidence} (${currentCase.symbolStatus})
+
+## 診斷摘要
+${currentCase.summary}
+
+## 建議排查步驟
+${currentCase.actions.map(a => `- ${a}`).join('\n')}
+`;
+      const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${currentCase.id}-report.md`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(`已下載 ${currentCase.id}-report.md`, 'success');
+    });
+
+    document.getElementById('btn-copy-log').addEventListener('click', () => {
+      const today = new Date().toISOString().slice(0, 10);
+      const logEntry = `## [${today}] diagnose | ${currentCase.id} (${currentCase.bugcheckName} / ${currentCase.moduleName})\n- **檔案**：\`${currentCase.fileName}\` (${currentCase.dumpType})\n- **摘要**：${currentCase.summary}`;
+      copyText(logEntry, '已複製 wiki/log.md 格式紀錄');
+    });
+
+    document.getElementById('btn-copy-py').addEventListener('click', () => {
+      copyText(document.getElementById('backend-code-snippet').textContent, '已複製後端 Python 程式碼');
+    });
+
+    // Render History Cases
+    function renderHistory(filter = '') {
+      const list = document.getElementById('history-list');
+      const q = filter.toLowerCase();
+      const filtered = CASES_DB.filter(c =>
+        c.bugcheckCode.toLowerCase().includes(q) ||
+        c.bugcheckName.toLowerCase().includes(q) ||
+        c.moduleName.toLowerCase().includes(q) ||
+        c.fileName.toLowerCase().includes(q)
+      );
+      list.innerHTML = filtered.map(c => `
+        <div class="bg-slate-950 border border-slate-800 hover:border-sky-500/50 rounded-xl p-4 flex flex-col justify-between gap-3 transition">
+          <div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-mono text-xs font-semibold text-rose-400">${escapeHtml(c.bugcheckCode)}</span>
+              <span class="text-[11px] font-mono text-slate-500">${escapeHtml(c.id)}</span>
+            </div>
+            <div class="text-sm font-semibold text-slate-200 mt-1 truncate">${escapeHtml(c.bugcheckName)}</div>
+            <div class="text-xs font-mono text-amber-300 mt-0.5">${escapeHtml(c.moduleName)}</div>
+            <p class="text-xs text-slate-400 mt-2 line-clamp-2">${escapeHtml(c.summary)}</p>
+          </div>
+          <button data-case-id="${escapeHtml(c.id)}" class="load-case-btn w-full py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-sky-300 border border-slate-700 transition">
+            載入此案例檢視
+          </button>
+        </div>
+      `).join('');
+
+      document.querySelectorAll('.load-case-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const found = CASES_DB.find(x => x.id === btn.dataset.caseId);
+          if (found) {
+            renderCase(found);
+            switchTab('analyze');
+            showToast(`已載入歷史案例 ${found.id}`, 'info');
+          }
+        });
+      });
+    }
+
+    document.getElementById('history-search').addEventListener('input', e => renderHistory(e.target.value));
+
+    // Init
+    window.addEventListener('DOMContentLoaded', () => {
+      renderCase(CASES_DB[0]);
+      renderHistory();
+      if (window.lucide) lucide.createIcons();
+    });
+  </script>
+</body>
+</html>
